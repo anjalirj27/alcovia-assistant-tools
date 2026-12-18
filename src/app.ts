@@ -10,7 +10,7 @@ app.use(express.json());
 
 
 app.post("/auth/token", (req, res) => {
-  res.json({ ok: true, data: { token: signToken(req.body.caller_id, req.body.role) } });
+  res.json({ ok: true, data: { token: signToken(req.body?.caller_id, req.body?.role) } });
 });
 app.use("/tools", jwtCaller, limiter);
 

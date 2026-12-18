@@ -81,7 +81,7 @@ export const Feedbacks = model("Feedback", new Schema<Feedback>({
 export const Counters = model("Counter", new Schema<{ _id: string; seq: number }>({ _id: String, seq: Number }, opts));
 
 export async function nextId(name: string, prefix: string): Promise<string> {
-  const c = await Counters.findOneAndUpdate({ _id: name }, { $inc: { seq: 1 } }, { upsert: true, new: true });
+  const c = await Counters.findOneAndUpdate({ _id: name }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: "after" });
   return `${prefix}-${String(c!.seq).padStart(4, "0")}`;
 }
 

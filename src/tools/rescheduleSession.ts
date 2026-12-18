@@ -66,7 +66,7 @@ export const rescheduleSession: Tool<typeof schema> = {
       { session_id: id },
       { $set: { start: newStart.toJSDate() },
         $push: { reschedules: { at: NOW.toJSDate(), from: session.start, to: newStart.toJSDate(), by: caller.id } } },
-      { new: true },
+      { returnDocument: "after" },
     ).lean();
     logAction(caller, "reschedule_session", { session_id: id, from: toIso(oldStart), to: toIso(newStart) });
     return { session: sessionView(updated!, caller) };
