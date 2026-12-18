@@ -3,9 +3,16 @@ import { ToolError, invalid, notFound } from "./core/errors.js";
 import { resolveCaller } from "./core/policy.js";
 import { resetDatabase } from "./db/seed.js";
 import { toolByName, toolCatalog } from "./tools/registry.js";
+import { jwtCaller, limiter, signToken } from "./core/auth.js";
 
 export const app = express();
 app.use(express.json());
+
+
+app.post("/auth/token", (req, res) => {
+  res.json({ ok: true, data: { token: signToken(req.body.caller_id, req.body.role) } });
+});
+app.use("/tools", jwtCaller, limiter);
 
 app.get("/tools", (_req, res) => {
   res.json({ ok: true, data: { tools: toolCatalog() } });
