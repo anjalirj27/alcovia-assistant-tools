@@ -8,6 +8,7 @@ import { jwtCaller, limiter, signToken } from "./core/auth.js";
 export const app = express();
 app.use(express.json());
 
+app.use(express.static("public"));
 
 app.post("/auth/token", (req, res) => {
   res.json({ ok: true, data: { token: signToken(req.body?.caller_id, req.body?.role) } });
