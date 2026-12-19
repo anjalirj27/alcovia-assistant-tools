@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>alcovia · tool-call dataflow</title>
+<link rel="icon" href="data:,">
+<style>
+:root{
+  --bg:#14100e;--panel:#1c1815;--panel-2:#221d19;--line:#322a25;--text:#ece5df;--muted:#8d8078;
+  --accent:#c96442;--accent-soft:rgba(201,100,66,.16);--user:#7aa2f7;--tool:#7dcfff;--ok:#9ece6a;
+  --warn:#e0af68;--err:#f7768e;--err-soft:rgba(247,118,142,.14);--ok-soft:rgba(158,206,106,.13);
+  --mono:"SFMono-Regular","JetBrains Mono",Menlo,Consolas,monospace;
+  --right-w:440px;--term-h:210px;color-scheme:dark
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--panel-2);border:1px solid var(--line);border-radius:7px;padding:5px 11px;cursor:pointer;transition:background .12s,border-color .12s,color .12s;white-space:nowrap}
+button:hover{border-color:var(--accent)}
+button:disabled{opacity:.35;cursor:default}
+button:disabled:hover{border-color:var(--line)}
+button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#16100d;font-weight:600}
+button.primary:hover{filter:brightness(1.08)}
+select,input,textarea{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:5px 9px;outline:none;min-width:0}
+select:focus,input:focus,textarea:focus{border-color:var(--accent)}
+textarea{font:12px/1.5 var(--mono);resize:vertical;width:100%}
+kbd{font:10.5px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--muted)}
+
+.app{display:flex;flex-direction:column;height:100%}
+.header{display:flex;align-items:center;gap:14px;padding:9px 16px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+.brand{display:flex;align-items:baseline;gap:9px}
+.brand b{color:var(--accent);font-size:15px;letter-spacing:.2px}
+.brand span{color:var(--muted);font-size:12px}
+.spacer{flex:1}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;padding:5px 12px;background:transparent}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent-soft);color:var(--accent)}
+.field{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}
+.field input{width:92px;font-family:var(--mono)}
+.field select{max-width:220px}
+.status{display:flex;align-items:center;gap:6px;color:var(--muted);font:11px var(--mono)}
+.status i{width:7px;height:7px;border-radius:50%;background:var(--warn)}
+.status.ok i{background:var(--ok)}.status.bad i{background:var(--err)}
+
+.body{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 5px var(--right-w);min-height:0}
+.left{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.right{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel)}
+.gutter{background:var(--line);cursor:col-resize;transition:background .12s}
+.gutter:hover,.gutter.dragging{background:var(--accent)}
+.gutter.horizontal{flex:none;position:relative;height:6px;width:100%;cursor:row-resize;display:flex;align-items:center;justify-content:center}
+.gutter.horizontal .grip{width:34px;height:2px;border-radius:1px;background:#5a4c43}
+.gutter.horizontal:hover .grip,.gutter.horizontal.dragging .grip{background:var(--bg)}
+
+.canvas-wrap{position:relative;flex:1;min-height:0;overflow:hidden;background:radial-gradient(circle at 1px 1px,#2a2320 1px,transparent 0) 0 0/26px 26px,var(--bg)}
+.canvas-wrap svg{display:block;width:100%;height:100%;cursor:grab;user-select:none}
+.canvas-wrap svg.dragging{cursor:grabbing}
+.legend{position:absolute;left:10px;bottom:8px;display:flex;flex-wrap:wrap;gap:12px;max-width:65%;color:var(--muted);font:10.5px var(--mono);pointer-events:none}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend i{width:8px;height:8px;border-radius:2px;display:inline-block}
+.canvas-hint{position:absolute;right:10px;bottom:8px;color:var(--muted);font-size:11px;pointer-events:none}
+.canvas-tools{position:absolute;left:10px;top:10px;display:flex;gap:6px}
+.canvas-tools button{padding:3px 9px;font-size:12px;background:var(--panel)}
+.canvas-badge{position:absolute;right:10px;top:10px;font:11px var(--mono);padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--muted)}
+.canvas-badge.ok{color:var(--ok);border-color:rgba(158,206,106,.4)}
+.canvas-badge.err{color:var(--err);border-color:rgba(247,118,142,.4)}
+
+.n-box{fill:var(--panel);stroke:var(--line);stroke-width:1;transition:all .2s}
+.n-box.seen{fill:var(--panel-2);stroke:#43382f}
+.n-box.active{fill:#2b1d16;stroke:var(--accent);stroke-width:1.6}
+.n-box.fail{fill:#2a1519;stroke:var(--err);stroke-width:1.6}
+.n-box.skip{stroke-dasharray:4 4;opacity:.55}
+.n-label{fill:#6f635b;font:600 13px var(--mono);transition:fill .2s}
+.n-label.seen{fill:var(--text)}
+.n-label.active{fill:var(--accent)}
+.n-label.fail{fill:var(--err)}
+.n-sub{fill:#574c45;font:10.5px var(--mono)}
+.n-sub.seen{fill:var(--muted)}
+.n-tag{font:9px var(--mono);fill:var(--muted);letter-spacing:.5px}
+.n-hit{fill:transparent;cursor:pointer}
+.e-path{fill:none;stroke:#2e2721;stroke-width:1.4;transition:stroke .2s}
+.e-path.seen{stroke:#453a32}
+.e-path.active{stroke:var(--accent);stroke-width:2.2}
+.e-path.dashed{stroke-dasharray:5 4}
+.e-path.fail{stroke:var(--err);stroke-width:2;stroke-dasharray:5 4}
+.e-path.failseen{stroke:#6b3440;stroke-dasharray:5 4}
+.e-label{font:10px var(--mono);fill:#6f635b}
+.e-label.seen{fill:var(--muted)}
+.pulse{fill:var(--accent)}
+.pulse.fail{fill:var(--err)}
+
+.controls{flex:none;display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid var(--line);background:var(--panel)}
+.nav button{padding:5px 12px}
+.rail{flex:1;display:flex;gap:3px;min-width:0}
+.rail-tick{flex:1;height:22px;border-radius:3px;border:0;padding:0;background:#2a2320;cursor:pointer;position:relative}
+.rail-tick:hover{background:#3a302a;border:0}
+.rail-tick.done{background:#5a3a2c}
+.rail-tick.now{background:var(--accent)}
+.rail-tick.err.done{background:#6b3440}.rail-tick.err.now{background:var(--err)}
+.rail-tick.phase-start{margin-left:9px}
+.rail-empty{flex:1;color:var(--muted);font:11.5px var(--mono)}
+.counter{color:var(--muted);font:12px var(--mono);white-space:nowrap}
+
+.term-wrap{flex:none;height:var(--term-h);min-height:0;overflow:hidden;display:flex;flex-direction:column;background:#100c0a}
+.pane-head{flex:none;display:flex;align-items:center;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line);color:var(--muted);font:11px var(--mono);letter-spacing:.6px;text-transform:uppercase;background:var(--panel)}
+.pane-head .tabs{display:flex;gap:4px;margin-left:auto;text-transform:none;letter-spacing:0}
+.pane-head .tabs button{padding:2px 9px;font-size:11px}
+.term{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:10px 14px;font:12px/1.55 var(--mono);white-space:pre-wrap;word-break:break-word}
+.term .row{animation:fade .25s ease}
+.term .call{cursor:pointer;border-radius:4px;margin:0 -6px;padding:1px 6px}
+.term .call:hover{background:#1c1613}
+.term .call.sel{background:var(--accent-soft)}
+.term .cmd{color:var(--ok)}.term .tool{color:var(--tool)}.term .user{color:var(--user)}
+.term .dim{color:var(--muted)}.term .ok{color:var(--ok)}.term .err{color:var(--err)}.term .warn{color:var(--warn)}
+.term .caret{color:var(--accent)}
+@keyframes fade{0%{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+
+/* right panel */
+.req{flex:none;max-height:56%;display:flex;flex-direction:column;border-bottom:1px solid var(--line);min-height:0}
+.req-body{overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin}
+.tool-desc{color:var(--muted);font-size:12.5px;margin:0}
+.tool-name{font:600 14px var(--mono);color:var(--text)}
+.tool-name .w{font:10px var(--mono);color:var(--warn);border:1px solid rgba(224,175,104,.4);border-radius:999px;padding:0 6px;margin-left:6px;vertical-align:2px}
+.tool-name .r{font:10px var(--mono);color:var(--tool);border:1px solid rgba(125,207,255,.35);border-radius:999px;padding:0 6px;margin-left:6px;vertical-align:2px}
+.arg{display:flex;flex-direction:column;gap:4px}
+.arg label{font:11px var(--mono);color:var(--text);display:flex;gap:8px;align-items:baseline}
+.arg label .t{color:var(--muted)}
+.arg label .req-star{color:var(--accent)}
+.arg input,.arg select,.arg textarea{width:100%;font-family:var(--mono);font-size:12px}
+.arg textarea{min-height:64px}
+.arg .hint{font-size:11px;color:var(--muted)}
+.no-args{color:var(--muted);font:12px var(--mono)}
+.run-row{display:flex;gap:8px;align-items:center}
+.run-row .grow{flex:1;color:var(--muted);font-size:11px}
+#json{min-height:170px}
+.json-err{color:var(--err);font:11px var(--mono)}
+
+.inspect-wrap{flex:1;min-height:0;display:flex;flex-direction:column}
+.step-head{padding:12px 14px;border-bottom:1px solid var(--line)}
+.phase{display:inline-block;padding:1px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font:10px var(--mono);letter-spacing:.6px;text-transform:uppercase}
+.phase.err{background:var(--err-soft);color:var(--err)}
+.phase.ok{background:var(--ok-soft);color:var(--ok)}
+.step-title{margin:8px 0 4px;font-size:15px;font-weight:600;font-family:var(--mono);word-break:break-word}
+.step-file{font:11px var(--mono);color:var(--tool)}
+.step-note{margin-top:8px;color:var(--muted);font-size:12.5px}
+.inspect{flex:1;overflow:auto;scrollbar-width:thin}
+.card{border-bottom:1px solid var(--line)}
+.card-head{padding:7px 14px;color:var(--muted);font:10.5px var(--mono);letter-spacing:.5px;text-transform:uppercase;display:flex;align-items:center;gap:7px}
+.card-head .kind{color:var(--accent)}
+.card-head .kind.code{color:var(--tool)}
+.card-head .kind.ok{color:var(--ok)}
+.card-head .kind.err{color:var(--err)}
+.card pre{margin:0;padding:0 14px 12px;overflow-x:auto;font:11.5px/1.55 var(--mono);color:#cdbfb5;white-space:pre-wrap;word-break:break-word}
+.card.code pre{color:#a9c9de}
+.empty{padding:16px 14px;color:var(--muted);font-size:12.5px;line-height:1.6}
+.empty ol{margin:8px 0 0;padding-left:18px}
+.j-k{color:#e0b48a}.j-s{color:#9ece6a}.j-n{color:#ff9e64}.j-b{color:#bb9af7}.j-z{color:#8d8078}
+
+@media (max-width:900px){
+  body{overflow:auto}
+  .app{height:auto;min-height:100%}
+  .body{display:flex;flex-direction:column}
+  .gutter{display:none}
+  .canvas-wrap{height:420px;flex:none}
+  .right{min-height:600px}
+  .req{max-height:none}
+  .right{order:-1}
+  .legend,.canvas-hint{display:none}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="header">
+    <div class="brand"><b>alcovia</b><span>tool-call dataflow</span></div>
+    <div class="field">role
+      <div class="seg" id="roles">
+        <button data-role="teen">teen</button><button data-role="parent">parent</button><button data-role="coach">coach</button>
+      </div>
+    </div>
+    <div class="field">caller <input id="caller" list="callers" spellcheck="false" autocomplete="off"><datalist id="callers"></datalist></div>
+    <div class="field">tool <select id="tool"><option>loading…</option></select></div>
+    <div class="field">example <select id="example"><option value="">pick a scenario…</option></select></div>
+    <div class="spacer"></div>
+    <div class="status" id="status"><i></i><span>connecting…</span></div>
+    <button id="reset" title="POST /reset: reload the seed data">⟲ reset data</button>
+    <button class="primary" id="run" title="Ctrl/⌘ + Enter">▶ run</button>
+  </header>
+
+  <div class="body" id="body">
+    <section class="left">
+      <div class="canvas-wrap" id="canvasWrap">
+        <svg id="svg" viewBox="0 0 1290 610" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="canvas-tools"><button id="zin">+</button><button id="zout">−</button><button id="fit">fit</button></div>
+        <div class="canvas-badge" id="badge">idle</div>
+        <div class="legend">
+          <span><i style="background:var(--accent)"></i>current step</span>
+          <span><i style="background:#5a3a2c"></i>passed</span>
+          <span><i style="background:var(--err)"></i>stopped here</span>
+          <span><i style="border:1px dashed var(--muted)"></i>not on this path</span>
+        </div>
+        <div class="canvas-hint">drag to pan · scroll to zoom · ←/→ to step · space to play</div>
+      </div>
+      <div class="controls">
+        <div class="seg nav"><button id="prev" title="previous step">◀</button><button id="play" title="play / pause">▶</button><button id="next" title="next step">▶|</button></div>
+        <div class="rail" id="rail"><div class="rail-empty">run a call to trace it through the server</div></div>
+        <div class="counter" id="counter">— / —</div>
+      </div>
+      <div class="gutter horizontal" id="hgutter" title="Drag to resize · double-click to reset"><div class="grip"></div></div>
+      <div class="term-wrap">
+        <div class="pane-head">terminal
+          <div class="tabs"><button id="tabLog" class="on">calls</button><button id="tabRaw">raw response</button><button id="clear">clear</button></div>
+        </div>
+        <div class="term" id="term"></div>
+      </div>
+    </section>
+
+    <div class="gutter" id="vgutter" title="Drag to resize · double-click to reset"></div>
+
+    <aside class="right">
+      <div class="req">
+        <div class="pane-head">request
+          <div class="tabs"><button id="modeForm" class="on">form</button><button id="modeJson">json</button></div>
+        </div>
+        <div class="req-body">
+          <div>
+            <div class="tool-name" id="toolName">—</div>
+            <p class="tool-desc" id="toolDesc"></p>
+          </div>
+          <div id="form"></div>
+          <div id="jsonBox" hidden>
+            <textarea id="json" spellcheck="false"></textarea>
+            <div class="json-err" id="jsonErr"></div>
+          </div>
+          <div class="run-row"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> runs from anywhere</span><button class="primary" id="run2">▶ run</button></div>
+        </div>
+      </div>
+      <div class="inspect-wrap">
+        <div class="pane-head">inspector<div class="tabs"><span id="inspCount" style="color:var(--muted)"></span></div></div>
+        <div class="step-head" id="stepHead"></div>
+        <div class="inspect" id="inspect"></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------- config & seed data (ids and names from data/*.json) ----------
+const API = (new URLSearchParams(location.search).get("api") || "").replace(/\/$/, "");
+const PEOPLE = {
+  teen: [["ST001","Ishaan Verma"],["ST002","Diya Kapoor"],["ST003","Aarav Mehta"],["ST004","Meera Iyer"],["ST005","Kabir Sethi"],["ST006","Anaya Sethi"],["ST007","Rohan Bhatia"],["ST008","Tara Nair"],["ST009","Vivaan Gupta"],["ST010","Saanvi Reddy"],["ST011","Aarav Khanna"],["ST012","Zoya Farooqui"],["ST013","Arjun Malhotra"],["ST014","Kiara D'Souza"],["ST015","Neil Banerjee"]],
+  parent: [["P001","Sunita Verma · ST001"],["P002","Rajeev Kapoor · ST002"],["P003","Pooja Mehta · ST003"],["P004","Manish Sethi · ST005, ST006"],["P005","Lakshmi Iyer · ST004"],["P006","Anil Nair · ST008"],["P007","Divya Nair · ST008"],["P008","Suresh Bhatia · ST007"],["P009","Ritika Gupta · ST009"],["P010","Venkat Reddy · ST010"],["P011","Shalini Khanna · ST011"],["P012","Imran Farooqui · ST012"],["P013","Geeta Malhotra · ST013"],["P014","Joseph D'Souza · ST014"],["P015","Mou Banerjee · ST015"]],
+  coach: [["C01","Ritu Saxena · ST001 ST002 ST005 ST008 ST012"],["C02","Dev Arora · ST003 ST006 ST009 ST011 ST014"],["C03","Pallavi Joshi · ST004 ST007 ST010 ST013 ST015"]],
+};
+const DEFAULT_CALLER = { teen: "ST001", parent: "P004", coach: "C01" };
+const SCHEDULED = ["S001 · ST001 · 22 Dec","S002 · ST005 · 26 Dec","S003 · ST006 · 23 Dec","S004 · ST006 · 24 Dec","S005 · ST014 · 29 Dec","S007 · ST007 · 21 Dec","S016 · ST001 · 5 Jan","S020 · ST002 · 28 Dec","S024 · ST003 · 7 Jan","S028 · ST004 · 29 Dec","S032 · ST005 · 25 Dec","S036 · ST006 · 29 Dec","S040 · ST007 · 29 Dec","S044 · ST008 · 27 Dec","S048 · ST009 · 24 Dec","S052 · ST010 · 25 Dec","S056 · ST011 · 9 Jan","S060 · ST012 · 26 Dec","S067 · ST014 · 26 Dec","S068 · ST015 · 3 Jan"];
+const ESCALATE_REASONS = ["mentor_change","reschedule_limit","refund","complaint"];
+
+const WRITE_TOOLS = new Set(["reschedule_session","escalate_to_coach","log_feedback"]);
+const NO_STUDENT = new Set(["list_students","search_faqs"]);
+const TOOL_FILE = { list_students:"listStudents.ts", get_roadmap:"getRoadmap.ts", list_sessions:"listSessions.ts", get_progress:"getProgress.ts", search_faqs:"searchFaqs.ts", reschedule_session:"rescheduleSession.ts", escalate_to_coach:"escalateToCoach.ts", log_feedback:"logFeedback.ts" };
+const TOOL_NOTE = {
+  list_students: "Returns only the students in caller.studentIds, optionally filtered by part of the name. No student_id is needed, so requireStudent() is skipped.",
+  get_roadmap: "Finds the student's roadmap. If none exists it says so plainly (404) instead of returning an empty object.",
+  list_sessions: "Filters sessions by status. A past session still marked scheduled comes back as unconfirmed, so the assistant never claims it happened.",
+  get_progress: "Reads progress notes, optionally between two YYYY-MM-DD dates (inclusive). Bad or reversed dates are rejected.",
+  search_faqs: "Scores FAQs against the query and returns up to 3. Internal FAQs are only visible to coaches, and the newest version of a duplicate wins.",
+  reschedule_session: "Checks every rule before writing: session is scheduled and in the future, 12 hours' notice for old and new time, no winter break, no overlap, max 3 reschedules per student per month.",
+  escalate_to_coach: "Creates a task for the student's coach with a short reason and a plain-words summary.",
+  log_feedback: "Saves feedback in the user's own words for that student.",
+};
+const VIEW_NOTE = {
+  list_students: "studentView() drops the phone number.",
+  get_roadmap: "Only goals and milestones go out.",
+  list_sessions: "sessionView() drops mentor_id. internal_note is added only when the caller is a coach.",
+  get_progress: "logged_by is dropped from each note.",
+  search_faqs: "Only question, answer and updated_at go out.",
+  reschedule_session: "The moved session is shown through sessionView().",
+  escalate_to_coach: "Only the new task's public fields go out.",
+  log_feedback: "Returns the new feedback_id.",
+};
+
+const EXAMPLES = [
+  { group:"Sample calls (from the brief)", label:"Parent lists their child", tool:"list_students", caller_id:"P001", role:"parent", args:{} },
+  { label:"Teen reads own roadmap", tool:"get_roadmap", caller_id:"ST001", role:"teen", args:{ student_id:"ST001" } },
+  { label:"Teen's upcoming sessions", tool:"list_sessions", caller_id:"ST001", role:"teen", args:{ student_id:"ST001", status:"upcoming" } },
+  { label:"Parent reads progress in a date range", tool:"get_progress", caller_id:"P012", role:"parent", args:{ student_id:"ST012", from:"2026-11-01", to:"2026-12-21" } },
+  { label:"Teen searches the FAQs", tool:"search_faqs", caller_id:"ST004", role:"teen", args:{ query:"how long is a mentor session" } },
+  { label:"Parent reschedules a session (writes)", tool:"reschedule_session", caller_id:"P014", role:"parent", args:{ session_id:"S005", new_datetime:"2026-12-28T17:30:00+05:30" } },
+  { label:"Parent escalates to coach (writes)", tool:"escalate_to_coach", caller_id:"P009", role:"parent", args:{ student_id:"ST009", reason:"mentor_change", summary:"Parent asked to change Vivaan's mentor because the current session timings clash with his football practice. They prefer weekday evenings after 6 PM." } },
+  { label:"Teen logs feedback (writes)", tool:"log_feedback", caller_id:"ST010", role:"teen", args:{ student_id:"ST010", text:"The last workshop was too fast. I could not finish the exercise." } },
+  { group:"Guardrails (these should fail)", label:"Teen asks for another teen's roadmap → 403", tool:"get_roadmap", caller_id:"ST001", role:"teen", args:{ student_id:"ST002" } },
+  { label:"Parent of two, no student_id → 409", tool:"list_sessions", caller_id:"P004", role:"parent", args:{ status:"upcoming" } },
+  { label:"Unknown caller → 403", tool:"list_students", caller_id:"P999", role:"parent", args:{} },
+  { label:"Extra argument → 400 from zod", tool:"get_roadmap", caller_id:"ST001", role:"teen", args:{ student_id:"ST001", include_phone:true } },
+  { label:"Coach outside their students → 403", tool:"get_progress", caller_id:"C02", role:"coach", args:{ student_id:"ST001" } },
+  { label:"Reschedule into winter break → 400", tool:"reschedule_session", caller_id:"ST001", role:"teen", args:{ session_id:"S001", new_datetime:"2026-12-31T17:00:00+05:30" } },
+  { label:"Coach sees internal FAQ, teen does not", tool:"search_faqs", caller_id:"C01", role:"coach", args:{ query:"retention discount" } },
+];
+
+// ---------- graph ----------
+const NW = 190, NH = 58;
+const NODES = [
+  { id:"client",   x:30,   y:40,  label:"client",             sub:"POST /tools/:name", tag:"CALLER" },
+  { id:"json",     x:290,  y:40,  label:"express.json()",     sub:"src/app.ts",            tag:"HTTP" },
+  { id:"auth",     x:550,  y:40,  label:"jwtCaller · limiter",sub:"src/core/auth.ts",      tag:"HTTP" },
+  { id:"registry", x:810,  y:40,  label:"toolByName.get()",   sub:"src/tools/registry.ts", tag:"ROUTE" },
+  { id:"caller",   x:810,  y:185, label:"resolveCaller()",    sub:"src/core/policy.ts",    tag:"WHO IS CALLING" },
+  { id:"zod",      x:550,  y:185, label:"schema.safeParse()", sub:"zod · strict args",     tag:"VALIDATE" },
+  { id:"handler",  x:290,  y:185, label:"tool.handler()",     sub:"src/tools/*.ts",        tag:"TOOL" },
+  { id:"student",  x:290,  y:330, label:"requireStudent()",   sub:"src/core/policy.ts",    tag:"ACCESS" },
+  { id:"mongo",    x:550,  y:330, label:"MongoDB",            sub:"mongoose models",       tag:"DATA" },
+  { id:"views",    x:810,  y:330, label:"views",              sub:"src/core/views.ts",     tag:"REDACT" },
+  { id:"audit",    x:810,  y:475, label:"logAction()",        sub:"actions_log.jsonl",     tag:"AUDIT · WRITES" },
+  { id:"res",      x:1070, y:475, label:"res.json()",         sub:"HTTP response",         tag:"RESPOND" },
+  { id:"err",      x:1070, y:185, label:"error handler",      sub:"app.use((err, …) => …)",tag:"ERROR" },
+];
+const N = Object.fromEntries(NODES.map(n => [n.id, n]));
+function anchor(n, side, off = 0) {
+  if (side === "r") return [n.x + NW, n.y + NH / 2 + off];
+  if (side === "l") return [n.x, n.y + NH / 2 + off];
+  if (side === "t") return [n.x + NW / 2 + off, n.y];
+  return [n.x + NW / 2 + off, n.y + NH];
+}
+const DIR = { r:[1,0], l:[-1,0], t:[0,-1], b:[0,1] };
+function curve(a, sa, b, sb, k = 55) {
+  const [x1,y1] = a, [x2,y2] = b, d1 = DIR[sa], d2 = DIR[sb];
+  return `M${x1} ${y1} C${x1+d1[0]*k} ${y1+d1[1]*k} ${x2+d2[0]*k} ${y2+d2[1]*k} ${x2} ${y2}`;
+}
+const EDGES = [
+  { f:"client", t:"json", s:["r","l"], label:"body" },
+  { f:"json", t:"auth", s:["r","l"], label:"req.body" },
+  { f:"auth", t:"registry", s:["r","l"], label:"caller" },
+  { f:"registry", t:"caller", s:["b","t"], label:"tool" },
+  { f:"caller", t:"zod", s:["l","r"], label:"Caller" },
+  { f:"zod", t:"handler", s:["l","r"], label:"args" },
+  { f:"handler", t:"student", s:["b","t"], label:"student_id" },
+  { f:"handler", t:"mongo", s:["b","t"], o:[60,-40], label:"no student", dashed:true },
+  { f:"student", t:"mongo", s:["r","l"], label:"student" },
+  { f:"mongo", t:"views", s:["r","l"], label:"docs" },
+  { f:"views", t:"audit", s:["b","t"], label:"write" },
+  { f:"views", t:"res", s:["r","t"], o:[0,-50], label:"data" },
+  { f:"audit", t:"res", s:["r","l"], label:"data" },
+  { f:"err", t:"res", s:["b","t"], o:[0,50], label:"{ ok:false }" },
+  { f:"res", t:"client", path:"M1165 533 V585 H14 V69 H30", label:"200 · 4xx", dashed:true, lx:600, ly:580 },
+];
+EDGES.forEach(e => {
+  if (!e.path) {
+    const o = e.o || [0,0];
+    const a = anchor(N[e.f], e.s[0], o[0]), b = anchor(N[e.t], e.s[1], o[1]);
+    e.path = curve(a, e.s[0], b, e.s[1]);
+    e.lx = (a[0] + b[0]) / 2; e.ly = (a[1] + b[1]) / 2;
+    if (e.s[0] === "r" || e.s[0] === "l") e.ly -= 7; else { e.lx += 8; e.anchor = "start"; }
+  }
+  e.id = e.f + ">" + e.t;
+});
+const EDGE = Object.fromEntries(EDGES.map(e => [e.id, e]));
+function failPath(from) {
+  const n = N[from];
+  if (from === "err") return null;
+  const a = n.y < 100 ? anchor(n, "b", 60) : n.y > 300 ? anchor(n, "t", 60) : anchor(n, "r");
+  const sa = n.y < 100 ? "b" : n.y > 300 ? "t" : "r";
+  return curve(a, sa, anchor(N.err, "l"), "l", 70);
+}
+
+// ---------- tiny helpers ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const SVGNS = "http://www.w3.org/2000/svg";
+function el(tag, attrs = {}, parent) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function hl(value) {
+  const json = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  if (json === undefined) return "";
+  return json.replace(/[&<>]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;" }[c])).replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false)\b|\bnull\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (m, str, colon, bool) => {
+    if (str) return colon ? `<span class="j-k">${str}</span>${colon}` : `<span class="j-s">${str}</span>`;
+    if (bool) return `<span class="j-b">${m}</span>`;
+    if (m === "null") return `<span class="j-z">null</span>`;
+    return `<span class="j-n">${m}</span>`;
+  });
+}
+
+// ---------- state ----------
+const S = {
+  tools: [], tool: null, role: "parent", mode: "form",
+  calls: [], sel: -1, step: 0, playing: false, timer: null, termTab: "log",
+  view: { x:0, y:0, w:1290, h:610 },
+};
+
+// ---------- SVG render ----------
+const svg = $("svg");
+const gEdges = el("g", {}, svg), gFail = el("g", {}, svg), gLabels = el("g", {}, svg), gNodes = el("g", {}, svg), gPulse = el("g", {}, svg);
+const edgeEls = {}, labelEls = {}, nodeEls = {};
+EDGES.forEach(e => {
+  edgeEls[e.id] = el("path", { d:e.path, class:"e-path" + (e.dashed ? " dashed" : "") }, gEdges);
+  const t = el("text", { x:e.lx, y:e.ly, class:"e-label", "text-anchor": e.anchor || "middle" }, gLabels);
+  t.textContent = e.label; labelEls[e.id] = t;
+});
+NODES.forEach(n => {
+  const g = el("g", { transform:`translate(${n.x},${n.y})` }, gNodes);
+  const box = el("rect", { width:NW, height:NH, rx:8, class:"n-box" }, g);
+  const tag = el("text", { x:12, y:-6, class:"n-tag" }, g); tag.textContent = n.tag;
+  const lab = el("text", { x:12, y:25, class:"n-label" }, g); lab.textContent = n.label;
+  const sub = el("text", { x:12, y:43, class:"n-sub" }, g); sub.textContent = n.sub;
+  const hit = el("rect", { width:NW, height:NH, rx:8, class:"n-hit" }, g);
+  hit.addEventListener("click", () => jumpToNode(n.id));
+  nodeEls[n.id] = { box, lab, sub };
+});
+function setView() { const v = S.view; svg.setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`); }
+function fit() { S.view = { x:0, y:0, w:1290, h:610 }; setView(); }
+function zoom(f, cx, cy) {
+  const v = S.view; cx ??= v.x + v.w / 2; cy ??= v.y + v.h / 2;
+  const w = Math.min(4000, Math.max(300, v.w * f)), h = w * (610 / 1290);
+  S.view = { x: cx - (cx - v.x) * (w / v.w), y: cy - (cy - v.y) * (h / v.h), w, h }; setView();
+}
+function svgPoint(evt) {
+  const r = svg.getBoundingClientRect(), v = S.view;
+  const s = Math.max(v.w / r.width, v.h / r.height);
+  const ox = (r.width * s - v.w) / 2, oy = (r.height * s - v.h) / 2;
+  return [v.x - ox + (evt.clientX - r.left) * s, v.y - oy + (evt.clientY - r.top) * s, s];
+}
+svg.addEventListener("wheel", e => { e.preventDefault(); const [x,y] = svgPoint(e); zoom(e.deltaY > 0 ? 1.1 : 1/1.1, x, y); }, { passive:false });
+let drag = null;
+svg.addEventListener("pointerdown", e => { if (e.target.classList.contains("n-hit")) return; drag = { x:e.clientX, y:e.clientY, v:{ ...S.view }, s:svgPoint(e)[2] }; svg.classList.add("dragging"); svg.setPointerCapture(e.pointerId); });
+svg.addEventListener("pointermove", e => { if (!drag) return; S.view = { ...drag.v, x: drag.v.x - (e.clientX - drag.x) * drag.s, y: drag.v.y - (e.clientY - drag.y) * drag.s }; setView(); });
+svg.addEventListener("pointerup", () => { drag = null; svg.classList.remove("dragging"); });
+$("zin").onclick = () => zoom(1/1.2); $("zout").onclick = () => zoom(1.2); $("fit").onclick = fit;
+
+// ---------- tracing a call through the server ----------
+function failStage(call) {
+  if (call.netError) return "client";
+  const j = call.json;
+  if (!j || typeof j !== "object") return "res";
+  if (j.ok) return null;
+  const e = j.error || {}, m = e.message || "";
+  if (/valid JSON/i.test(m)) return "json";
+  if (e.code === "rate_limited" || /token/i.test(m)) return "auth";
+  if (/^Unknown tool/.test(m)) return "registry";
+  if (/caller_id is required|role must be one of|is not a known/.test(m)) return "caller";
+  if (e.code === "invalid_request" && /^[\w.\[\]]+: /.test(m)) return "zod";
+  if (e.code === "needs_clarification" || /not linked to any student|not allowed to see or act|No student with id/.test(m)) return "student";
+  if (call.status >= 500) return "handler";
+  return NO_STUDENT.has(call.tool) ? "handler" : "mongo";
+}
+const PHASE = { client:"request", json:"http", auth:"http", registry:"http", caller:"guard", zod:"guard", handler:"tool", student:"guard", mongo:"tool", views:"tool", audit:"tool", err:"error", res:"response" };
+
+function buildTrace(call) {
+  const steps = [], body = call.body || {}, args = (body && typeof body === "object" && body.args) || {};
+  const stop = failStage(call), tool = call.tool;
+  const sid = args && typeof args === "object" ? args.student_id : undefined;
+  let prev = null;
+  const add = (node, title, note, cards = [], extra = {}) => { steps.push({ node, from:prev, phase:PHASE[node], title, note, cards, file:N[node].sub, ...extra }); prev = node; };
+  const failHere = node => stop === node;
+  const reqCard = { head:"req.body", kind:"payload", body: call.bodyIsJson ? hl(body) : esc(call.bodyText) };
+
+  add("client", `POST /tools/${tool}`, "The assistant (here, you) says who is calling and what the tool should do. Nothing is trusted yet.",
+    [reqCard, { head:"same call with curl", kind:"code", code:true, body: esc(curlFor(call)) }], { file:"browser → " + (API || location.origin) });
+  if (stop === "client") return finishNet(steps, call);
+
+  if (failHere("json")) { add("json", "Body is not valid JSON", "express.json() could not parse the body, so the request never reaches a tool.", [reqCard], { fail:true }); return finishErr(steps, call); }
+  add("json", "Body parsed into req.body", "express.json() turns the raw JSON text into an object. Broken JSON would stop right here with 400 invalid_request.", [reqCard]);
+
+  if (failHere("auth")) { add("auth", "Caller rejected at the door", "Either the Bearer token was bad or the per-caller rate limit was hit.", [], { fail:true }); return finishErr(steps, call); }
+  add("auth", "No token sent, caller comes from the body", "If an Authorization: Bearer <jwt> header is present, caller_id and role are taken from the signed token and the body values are ignored. The rate limiter is off unless RATE_LIMIT=1.",
+    [{ head:"caller claimed", kind:"payload", body: hl({ caller_id: body.caller_id, role: body.role }) }]);
+
+  const t = S.tools.find(x => x.name === tool);
+  if (failHere("registry")) { add("registry", `toolByName.get("${tool}") → undefined`, "There is no tool with this name. The error tells the assistant to call GET /tools for the list.", [], { fail:true }); return finishErr(steps, call); }
+  add("registry", `toolByName.get("${tool}")`, "The tool is found in the registry. Its zod schema and handler come with it.",
+    t ? [{ head:"input_schema (what the model sees)", kind:"payload", body: hl(t.input_schema) }] : []);
+
+  const callerCard = { head:"Caller", kind:"payload", body: hl({ id: String(body.caller_id ?? "").toUpperCase(), role: body.role, studentIds: "… looked up in MongoDB" }) };
+  if (failHere("caller")) { add("caller", `resolveCaller("${body.caller_id ?? ""}", "${body.role ?? ""}")`, "The caller does not exist for that role, or caller_id / role is missing. Nothing about any student is read.", [callerCard], { fail:true }); return finishErr(steps, call); }
+  add("caller", `resolveCaller("${body.caller_id}", "${body.role}")`, "Works out which students this caller may act for. teen: only themself. parent: children linked on both the parent and the student record. coach: students assigned to them.", [callerCard]);
+
+  const argsCard = { head:"args", kind:"payload", body: hl(args) };
+  if (failHere("zod")) { add("zod", "args rejected by the schema", "Schemas are strict: a wrong type, a missing required field or any extra key is refused before the tool runs.", [argsCard], { fail:true }); return finishErr(steps, call); }
+  add("zod", "args pass the strict schema", "Types, required fields and lengths are checked, and unknown keys are refused. Only parsed.data reaches the handler.", [argsCard]);
+
+  add("handler", `${tool}(caller, args)`, TOOL_NOTE[tool] || "Runs the tool.", [], { file:"src/tools/" + (TOOL_FILE[tool] || "*.ts") });
+  if (stop === "handler") { steps[steps.length - 1].fail = true; return finishErr(steps, call); }
+
+  if (!NO_STUDENT.has(tool)) {
+    const note = tool === "reschedule_session"
+      ? "The session is looked up first, then the caller must have access to that session's student."
+      : sid === undefined
+        ? "No student_id was given. That is fine if the caller has exactly one student. With several it returns 409 needs_clarification listing them, so the assistant asks the user."
+        : "The student must exist (else 404) and must be in caller.studentIds (else 403).";
+    if (failHere("student")) { add("student", `requireStudent(caller, ${sid === undefined ? "undefined" : JSON.stringify(sid)})`, note, [], { fail:true }); return finishErr(steps, call); }
+    add("student", `requireStudent(caller, ${sid === undefined ? "undefined" : JSON.stringify(sid)})`, note);
+  }
+
+  const write = WRITE_TOOLS.has(tool);
+  if (failHere("mongo")) { add("mongo", "A tool rule said no", "The data was read, and one of the tool's own rules rejected the request. The message says what to do next.", [], { fail:true }); return finishErr(steps, call); }
+  add("mongo", write ? "Read, check the rules, then write" : "Read documents", write ? "Reads what it needs, checks every rule, and only then writes. A failed rule writes nothing." : "Plain reads through the Mongoose models. Nothing is changed.");
+  const data = call.json && call.json.data;
+  add("views", "Private fields removed", VIEW_NOTE[tool] || "Only safe fields go out.", data ? [{ head:"data", kind:"ok", body: hl(data) }] : []);
+  if (write) add("audit", "One line appended to actions_log.jsonl", "Every write is recorded with who did it, when (the fixed 'now' from meta.json) and what changed.",
+    [{ head:"audit line (shape)", kind:"payload", body: hl({ at:"2026-12-21T10:00:00.000+05:30", caller_id: String(body.caller_id).toUpperCase(), role: body.role, tool, "…": "details" }) }]);
+  add("res", `HTTP ${call.status} · ok: true`, "The response always has the same envelope: { ok: true, data } on success.", [{ head:"response", kind:"ok", body: hl(call.json) }]);
+  add("client", `Answer ready in ${call.ms} ms`, "The assistant reads data and replies to the user in plain words.", [{ head:"response", kind:"ok", body: hl(call.json) }], { phase:"response", done:"ok" });
+  return steps;
+}
+function finishErr(steps, call) {
+  const e = (call.json && call.json.error) || {};
+  const from = steps[steps.length - 1].node;
+  steps.push({ node:"err", from, failEdge:true, phase:"error", title:`${e.code || "error"} → HTTP ${call.status}`, file:N.err.sub,
+    note:"Every ToolError becomes the same shape: { ok: false, error: { code, message } }. The message is written for the assistant so it knows what to do next.",
+    cards:[{ head:"error", kind:"err", body: hl(call.json) }] });
+  steps.push({ node:"res", from:"err", phase:"response", title:`HTTP ${call.status} · ok: false`, file:N.res.sub, note:"Same envelope as a success, so the assistant always parses it the same way.", cards:[{ head:"response", kind:"err", body: hl(call.json) }] });
+  steps.push({ node:"client", from:"res", phase:"response", title:`Refused in ${call.ms} ms`, file:"browser", note: e.message || "The call failed.", cards:[{ head:"response", kind:"err", body: hl(call.json) }], done:"err" });
+  return steps;
+}
+function finishNet(steps, call) {
+  steps[0].fail = true;
+  steps.push({ node:"client", from:null, phase:"error", title:"Could not reach the server", file:API || location.origin, note:String(call.netError) + ". Is the API running and serving this page from the same origin?", cards:[], done:"err" });
+  return steps;
+}
+function curlFor(call) {
+  const base = API || location.origin;
+  const data = call.bodyIsJson ? JSON.stringify(call.body) : call.bodyText;
+  return `curl -s -X POST ${base}/tools/${call.tool} \\\n  -H "Content-Type: application/json" \\\n  -d '${data.replace(/'/g, "'\\''")}'`;
+}
+
+// ---------- render current step ----------
+function currentCall() { return S.calls[S.sel]; }
+function renderStep() {
+  const call = currentCall();
+  Object.values(edgeEls).forEach(p => p.setAttribute("class", p.getAttribute("class").replace(/ (seen|active)/g, "")));
+  Object.values(labelEls).forEach(t => t.setAttribute("class", "e-label"));
+  gFail.innerHTML = ""; gPulse.innerHTML = "";
+  NODES.forEach(n => { const e = nodeEls[n.id]; e.box.setAttribute("class", "n-box"); e.lab.setAttribute("class", "n-label"); e.sub.setAttribute("class", "n-sub"); });
+  if (!call) { renderEmpty(); return; }
+
+  const steps = call.steps, i = S.step, cur = steps[i];
+  const seen = new Set(), seenEdges = new Set();
+  for (let k = 0; k <= i; k++) { seen.add(steps[k].node); if (steps[k].from) seenEdges.add(steps[k].from + ">" + steps[k].node + (steps[k].failEdge ? "!" : "")); }
+  const onPath = new Set(steps.map(s => s.node));
+  NODES.forEach(n => {
+    const e = nodeEls[n.id];
+    let c = seen.has(n.id) ? " seen" : "";
+    if (!onPath.has(n.id)) c += " skip";
+    const failed = steps.some((s, k) => k <= i && s.node === n.id && s.fail);
+    if (n.id === cur.node) c += cur.fail || cur.done === "err" && n.id === "client" ? " fail" : " active";
+    else if (failed) c += " fail";
+    e.box.setAttribute("class", "n-box" + c);
+    e.lab.setAttribute("class", "n-label" + c.replace(" skip", ""));
+    e.sub.setAttribute("class", "n-sub" + (seen.has(n.id) ? " seen" : ""));
+  });
+  seenEdges.forEach(id => {
+    if (id.endsWith("!")) return;
+    if (edgeEls[id]) { edgeEls[id].setAttribute("class", edgeEls[id].getAttribute("class") + " seen"); labelEls[id].setAttribute("class", "e-label seen"); }
+  });
+  // failing edge to the error handler
+  const failStep = steps.find(s => s.failEdge);
+  if (failStep && steps.indexOf(failStep) <= i) {
+    const d = failPath(failStep.from);
+    if (d) el("path", { d, class: "e-path " + (cur === failStep ? "fail" : "failseen") }, gFail);
+  }
+  let activeD = null, failCls = "";
+  if (cur.from) {
+    const id = cur.from + ">" + cur.node;
+    if (cur.failEdge) { activeD = failPath(cur.from); failCls = " fail"; }
+    else if (edgeEls[id]) { edgeEls[id].setAttribute("class", edgeEls[id].getAttribute("class").replace(" seen", "") + " active"); activeD = EDGE[id].path; labelEls[id].setAttribute("class", "e-label seen"); }
+  }
+  if (activeD) {
+    const c = el("circle", { r:4.5, class:"pulse" + failCls }, gPulse);
+    el("animateMotion", { dur: "0.9s", repeatCount: "indefinite", path: activeD }, c);
+  }
+
+  // badge
+  const b = $("badge");
+  b.className = "canvas-badge " + (call.json && call.json.ok ? "ok" : "err");
+  b.textContent = `${call.tool} · ${call.status || "no response"} · ${call.json && call.json.ok ? "ok" : (call.json && call.json.error && call.json.error.code) || "error"}`;
+
+  // rail
+  const rail = $("rail"); rail.innerHTML = "";
+  steps.forEach((s, k) => {
+    const t = document.createElement("button");
+    t.className = "rail-tick" + (k < i ? " done" : k === i ? " now" : "") + (k > 0 && steps[k-1].phase !== s.phase ? " phase-start" : "") + (s.fail || s.phase === "error" || s.done === "err" ? " err" : "");
+    t.title = `${k + 1}. ${N[s.node].label} — ${s.title}`;
+    t.onclick = () => { stopPlay(); S.step = k; renderStep(); };
+    rail.appendChild(t);
+  });
+  $("counter").textContent = `step ${i + 1} / ${steps.length}`;
+  $("prev").disabled = i === 0; $("next").disabled = i === steps.length - 1;
+  $("play").textContent = S.playing ? "❚❚" : "▶";
+
+  // inspector
+  const phaseCls = cur.fail || cur.phase === "error" || cur.done === "err" ? "err" : cur.done === "ok" ? "ok" : "";
+  $("stepHead").innerHTML = `<span class="phase ${phaseCls}">${esc(cur.fail ? "stopped · " + cur.phase : cur.phase)}</span>
+    <div class="step-title">${esc(cur.title)}</div><div class="step-file">${esc(cur.file || "")}</div>
+    <div class="step-note">${esc(cur.note || "")}</div>`;
+  $("inspect").innerHTML = cur.cards.map(c => `<div class="card${c.code ? " code" : ""}"><div class="card-head"><span class="kind ${c.kind === "code" ? "code" : c.kind}">${c.kind}</span>${esc(c.head)}</div><pre>${c.body}</pre></div>`).join("")
+    || `<div class="empty">No data crosses a boundary on this step. It is a check inside the server.</div>`;
+  $("inspCount").textContent = `${call.tool} · ${call.body && call.body.caller_id ? call.body.caller_id : ""}`;
+  renderTerm();
+}
+function renderEmpty() {
+  $("badge").className = "canvas-badge"; $("badge").textContent = "idle";
+  $("rail").innerHTML = `<div class="rail-empty">run a call to trace it through the server</div>`;
+  $("counter").textContent = "— / —";
+  $("stepHead").innerHTML = `<span class="phase">ready</span><div class="step-title">Pick a caller and a tool, then run</div>
+    <div class="step-note">Every call is traced through the real path inside the API: who is calling, are the args valid, may this caller see this student, what gets hidden, what gets logged.</div>`;
+  $("inspect").innerHTML = `<div class="empty">Quick start<ol>
+    <li>Choose a role: teen, parent or coach.</li><li>Pick a caller id (the list shows who they can act for).</li>
+    <li>Pick a tool. The form is built from its input_schema.</li><li>Press <b>run</b>, then step with ←/→ or press space to replay.</li></ol>
+    <p>Or pick a scenario from <b>example</b>, including calls that should be refused.</p></div>`;
+  $("inspCount").textContent = "";
+}
+
+// ---------- playback ----------
+function stopPlay() { S.playing = false; clearInterval(S.timer); S.timer = null; $("play").textContent = "▶"; }
+function play(fromStart) {
+  const call = currentCall(); if (!call) return;
+  if (fromStart || S.step >= call.steps.length - 1) S.step = 0;
+  S.playing = true; renderStep();
+  S.timer = setInterval(() => {
+    if (S.step >= call.steps.length - 1) { stopPlay(); renderStep(); return; }
+    S.step++; renderStep();
+  }, 520);
+}
+function jumpToNode(id) { const c = currentCall(); if (!c) return; const k = c.steps.findIndex(s => s.node === id); if (k >= 0) { stopPlay(); S.step = k; renderStep(); } }
+$("prev").onclick = () => { stopPlay(); if (S.step > 0) { S.step--; renderStep(); } };
+$("next").onclick = () => { stopPlay(); const c = currentCall(); if (c && S.step < c.steps.length - 1) { S.step++; renderStep(); } };
+$("play").onclick = () => S.playing ? (stopPlay(), renderStep()) : play(false);
+
+// ---------- terminal ----------
+function renderTerm() {
+  const term = $("term");
+  if (S.termTab === "raw") {
+    const c = currentCall();
+    term.innerHTML = c ? `<span class="dim">HTTP ${c.status} · ${c.ms} ms · POST /tools/${esc(c.tool)}</span>\n` + (c.json ? hl(c.json) : esc(c.rawText || String(c.netError))) : `<span class="dim">No response yet.</span>`;
+    return;
+  }
+  if (!S.calls.length && !S.log.length) { term.innerHTML = `<span class="dim">Calls you run show up here. Click one to trace it again.</span>`; return; }
+  term.innerHTML = S.log.map(entry => {
+    if (entry.type === "note") return `<div class="row ${entry.cls}">${entry.html}</div>`;
+    const c = S.calls[entry.idx], ok = c.json && c.json.ok;
+    const e = (c.json && c.json.error) || {};
+    let summary = "";
+    if (ok) summary = summarize(c.json.data);
+    return `<div class="row call${entry.idx === S.sel ? " sel" : ""}" data-idx="${entry.idx}"><span class="caret">❯ </span><span class="cmd">POST</span> <span class="tool">/tools/${esc(c.tool)}</span> <span class="user">${esc(c.body && c.body.caller_id || "?")}</span><span class="dim"> as ${esc(c.body && c.body.role || "?")}</span>
+  <span class="${ok ? "ok" : "err"}">${c.status || "ERR"} ${ok ? "ok" : esc(e.code || "error")}</span><span class="dim"> · ${c.ms} ms</span>${ok ? `<span class="dim"> · ${esc(summary)}</span>` : `\n  <span class="err">${esc(e.message || c.netError || "")}</span>`}</div>`;
+  }).join("");
+  term.querySelectorAll(".call").forEach(r => r.onclick = () => { stopPlay(); S.sel = +r.dataset.idx; S.step = S.calls[S.sel].steps.length - 1; renderStep(); });
+  term.scrollTop = term.scrollHeight;
+}
+S.log = [];
+function summarize(data) {
+  if (!data || typeof data !== "object") return String(data);
+  return Object.entries(data).map(([k, v]) => Array.isArray(v) ? `${k}: ${v.length} item${v.length === 1 ? "" : "s"}` : v && typeof v === "object" ? `${k}: {${Object.keys(v).slice(0, 3).join(", ")}${Object.keys(v).length > 3 ? ", …" : ""}}` : `${k}: ${JSON.stringify(v)}`).join(" · ");
+}
+function note(html, cls = "dim") { S.log.push({ type:"note", html, cls }); if (S.termTab === "log") renderTerm(); }
+$("tabLog").onclick = () => { S.termTab = "log"; $("tabLog").classList.add("on"); $("tabRaw").classList.remove("on"); renderTerm(); };
+$("tabRaw").onclick = () => { S.termTab = "raw"; $("tabRaw").classList.add("on"); $("tabLog").classList.remove("on"); renderTerm(); };
+$("clear").onclick = () => { S.log = []; renderTerm(); };
+
+// ---------- request builder ----------
+function setRole(role, keepCaller) {
+  S.role = role;
+  document.querySelectorAll("#roles button").forEach(b => b.classList.toggle("on", b.dataset.role === role));
+  $("callers").innerHTML = PEOPLE[role].map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join("");
+  if (!keepCaller) $("caller").value = DEFAULT_CALLER[role];
+  syncJson(); saveHash();
+}
+document.querySelectorAll("#roles button").forEach(b => b.onclick = () => setRole(b.dataset.role));
+$("caller").addEventListener("input", () => { syncJson(); saveHash(); });
+
+function selectTool(name, args) {
+  S.tool = S.tools.find(t => t.name === name) || S.tools[0];
+  if (!S.tool) return;
+  $("tool").value = S.tool.name;
+  $("toolName").innerHTML = esc(S.tool.name) + (WRITE_TOOLS.has(S.tool.name) ? `<span class="w">writes</span>` : `<span class="r">read only</span>`);
+  $("toolDesc").textContent = S.tool.description;
+  buildForm(S.tool, args || {});
+  syncJson(); saveHash();
+}
+$("tool").onchange = () => selectTool($("tool").value);
+
+function buildForm(tool, values) {
+  const schema = tool.input_schema || {}, props = schema.properties || {}, required = new Set(schema.required || []);
+  const form = $("form"); form.innerHTML = "";
+  const keys = Object.keys(props);
+  if (!keys.length) { form.innerHTML = `<div class="no-args">This tool takes no arguments.</div>`; return; }
+  keys.forEach(key => {
+    const p = props[key], wrap = document.createElement("div"); wrap.className = "arg";
+    const type = p.enum ? "enum" : p.type || "string";
+    const limits = [p.minLength != null && `min ${p.minLength}`, p.maxLength != null && `max ${p.maxLength}`].filter(Boolean).join(", ");
+    wrap.innerHTML = `<label for="f_${key}">${esc(key)}${required.has(key) ? `<span class="req-star">*</span>` : ""}<span class="t">${esc(type === "enum" ? p.enum.join(" | ") : type)}${limits ? " · " + limits : ""}${p.default !== undefined ? " · default " + esc(JSON.stringify(p.default)) : ""}</span></label>`;
+    let input;
+    if (p.enum) {
+      input = document.createElement("select");
+      input.innerHTML = (required.has(key) && p.default === undefined ? "" : `<option value="">(leave out)</option>`) + p.enum.map(v => `<option>${esc(v)}</option>`).join("");
+      input.value = values[key] ?? (p.default ?? (required.has(key) ? p.enum[0] : ""));
+    } else if (p.type === "boolean") {
+      input = document.createElement("select");
+      input.innerHTML = `<option value="">(leave out)</option><option>true</option><option>false</option>`;
+      input.value = values[key] === undefined ? "" : String(values[key]);
+    } else if ((p.maxLength || 0) > 120) {
+      input = document.createElement("textarea"); input.value = values[key] ?? "";
+    } else {
+      input = document.createElement("input"); input.value = values[key] ?? ""; input.spellcheck = false; input.autocomplete = "off";
+      if (p.type === "number" || p.type === "integer") input.type = "number";
+      const list = { student_id:"dl_students", session_id:"dl_sessions", reason:"dl_reasons" }[key];
+      if (list) input.setAttribute("list", list);
+      input.placeholder = placeholderFor(key, tool.name);
+    }
+    input.id = "f_" + key; input.dataset.key = key; input.dataset.type = p.type || "string";
+    input.addEventListener("input", syncJson); input.addEventListener("change", syncJson);
+    wrap.appendChild(input);
+    const hint = hintFor(key, tool.name);
+    if (hint) { const h = document.createElement("div"); h.className = "hint"; h.textContent = hint; wrap.appendChild(h); }
+    form.appendChild(wrap);
+  });
+}
+function placeholderFor(key, tool) {
+  return ({ student_id:"e.g. ST001 (leave empty to let the server decide)", session_id:"e.g. S001", new_datetime:"2026-12-28T17:30:00+05:30", from:"YYYY-MM-DD", to:"YYYY-MM-DD", query:"e.g. how long is a mentor session", name:"part of a name, e.g. sethi", reason:"e.g. mentor_change" })[key] || "";
+}
+function hintFor(key, tool) {
+  if (key === "student_id") return "Optional. A parent with two children (P004) must say which one.";
+  if (key === "new_datetime") return "ISO date-time with offset. The data's 'now' is 21 Dec 2026, 10:00 IST.";
+  if (key === "session_id") return "Only scheduled future sessions can move.";
+  return "";
+}
+function formArgs() {
+  const args = {};
+  $("form").querySelectorAll("[data-key]").forEach(i => {
+    const v = i.value; if (v === "") return;
+    if (i.dataset.type === "boolean") args[i.dataset.key] = v === "true";
+    else if (i.dataset.type === "number" || i.dataset.type === "integer") args[i.dataset.key] = Number(v);
+    else args[i.dataset.key] = v;
+  });
+  return args;
+}
+function requestBody() { return { caller_id: $("caller").value.trim(), role: S.role, args: formArgs() }; }
+function syncJson() { if (S.mode === "form") { $("json").value = JSON.stringify(requestBody(), null, 2); $("jsonErr").textContent = ""; } }
+function setMode(mode) {
+  if (mode === "form" && S.mode === "json") {
+    try {
+      const b = JSON.parse($("json").value);
+      if (b.role && PEOPLE[b.role]) setRole(b.role, true);
+      if (typeof b.caller_id === "string") $("caller").value = b.caller_id;
+      buildForm(S.tool, b.args && typeof b.args === "object" ? b.args : {});
+    } catch { $("jsonErr").textContent = "Fix the JSON first, or the form keeps its old values."; }
+  }
+  S.mode = mode;
+  $("modeForm").classList.toggle("on", mode === "form"); $("modeJson").classList.toggle("on", mode === "json");
+  $("form").hidden = mode !== "form"; $("jsonBox").hidden = mode !== "json";
+  if (mode === "form") syncJson();
+}
+$("modeForm").onclick = () => setMode("form");
+$("modeJson").onclick = () => { syncJson(); setMode("json"); };
+$("json").addEventListener("input", () => { try { JSON.parse($("json").value); $("jsonErr").textContent = ""; } catch (e) { $("jsonErr").textContent = "Not valid JSON. It will still be sent, so you can see the server refuse it."; } });
+
+// datalists for ids
+document.body.insertAdjacentHTML("beforeend",
+  `<datalist id="dl_students">${PEOPLE.teen.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join("")}</datalist>` +
+  `<datalist id="dl_sessions">${SCHEDULED.map(s => `<option value="${s.split(" · ")[0]}">${esc(s)}</option>`).join("")}</datalist>` +
+  `<datalist id="dl_reasons">${ESCALATE_REASONS.map(r => `<option value="${r}"></option>`).join("")}</datalist>`);
+
+// examples
+(function () {
+  const sel = $("example"); let group = null;
+  EXAMPLES.forEach((ex, i) => {
+    if (ex.group) { group = document.createElement("optgroup"); group.label = ex.group; sel.appendChild(group); }
+    const o = document.createElement("option"); o.value = i; o.textContent = ex.label; group.appendChild(o);
+  });
+  sel.onchange = () => {
+    const ex = EXAMPLES[sel.value]; if (!ex) return;
+    setRole(ex.role); $("caller").value = ex.caller_id;
+    if (S.mode === "json") setMode("form");
+    selectTool(ex.tool, ex.args);
+    const known = Object.keys((S.tool.input_schema || {}).properties || {});
+    if (Object.keys(ex.args).some(k => !known.includes(k))) {
+      // the form can only show schema fields, so send this one as raw JSON
+      setMode("json");
+      $("json").value = JSON.stringify({ caller_id: ex.caller_id, role: ex.role, args: ex.args }, null, 2);
+    }
+    run();
+  };
+})();
+
+// ---------- run / reset ----------
+let running = false;
+async function run() {
+  if (running || !S.tool) return;
+  running = true; $("run").disabled = $("run2").disabled = true;
+  stopPlay();
+  const tool = S.tool.name;
+  let bodyText = S.mode === "json" ? $("json").value : JSON.stringify(requestBody());
+  let body = null, bodyIsJson = true;
+  try { body = JSON.parse(bodyText); } catch { bodyIsJson = false; }
+  const call = { tool, body: body || {}, bodyText, bodyIsJson, status: 0, json: null, ms: 0 };
+  const t0 = performance.now();
+  try {
+    const r = await fetch(`${API}/tools/${encodeURIComponent(tool)}`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: bodyText });
+    call.status = r.status;
+    call.rawText = await r.text();
+    try { call.json = JSON.parse(call.rawText); } catch { call.json = null; }
+  } catch (e) { call.netError = e.message || String(e); }
+  call.ms = Math.round(performance.now() - t0);
+  call.steps = buildTrace(call);
+  S.calls.push(call); S.sel = S.calls.length - 1; S.log.push({ type:"call", idx:S.sel });
+  running = false; $("run").disabled = $("run2").disabled = false;
+  play(true);
+}
+$("run").onclick = run; $("run2").onclick = run;
+$("reset").onclick = async () => {
+  $("reset").disabled = true;
+  try {
+    const r = await fetch(`${API}/reset`, { method:"POST" });
+    const j = await r.json();
+    if (j.ok) note(`<span class="warn">⟲</span> data reset from the seed files · ${esc(j.data.data_issues_fixed)} data issues fixed on load`, "dim");
+    else note(`reset failed: ${esc(j.error && j.error.message)}`, "err");
+  } catch (e) { note("reset failed: " + esc(e.message), "err"); }
+  $("reset").disabled = false;
+};
+
+// ---------- keyboard ----------
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(); return; }
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (typing) return;
+  if (e.key === "ArrowRight") { e.preventDefault(); $("next").click(); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); $("prev").click(); }
+  else if (e.key === " ") { e.preventDefault(); $("play").click(); }
+});
+
+// ---------- resizable panes ----------
+function resizer(gutter, onMove, onReset) {
+  gutter.addEventListener("pointerdown", e => {
+    e.preventDefault(); gutter.classList.add("dragging"); gutter.setPointerCapture(e.pointerId);
+    const move = ev => onMove(ev); const up = () => { gutter.classList.remove("dragging"); gutter.removeEventListener("pointermove", move); gutter.removeEventListener("pointerup", up); };
+    gutter.addEventListener("pointermove", move); gutter.addEventListener("pointerup", up);
+  });
+  gutter.addEventListener("dblclick", onReset);
+}
+const root = document.documentElement.style;
+resizer($("vgutter"), e => root.setProperty("--right-w", Math.min(Math.max(window.innerWidth - e.clientX, 320), window.innerWidth - 420) + "px"), () => root.setProperty("--right-w", "440px"));
+resizer($("hgutter"), e => { const r = document.querySelector(".left").getBoundingClientRect(); root.setProperty("--term-h", Math.min(Math.max(r.bottom - e.clientY, 60), r.height - 200) + "px"); }, () => root.setProperty("--term-h", "210px"));
+
+// ---------- url hash: #tool/role/caller ----------
+function saveHash() { if (S.tool) history.replaceState(null, "", `#${S.tool.name}/${S.role}/${encodeURIComponent($("caller").value.trim())}`); }
+function readHash() { const [tool, role, caller] = location.hash.slice(1).split("/"); return { tool, role: PEOPLE[role] ? role : null, caller: caller ? decodeURIComponent(caller) : null }; }
+
+// ---------- boot ----------
+async function boot() {
+  const h = readHash();
+  setRole(h.role || "parent"); if (h.caller) $("caller").value = h.caller;
+  renderEmpty(); renderTerm();
+  try {
+    const r = await fetch(`${API}/tools`);
+    const j = await r.json();
+    S.tools = j.data.tools;
+    $("tool").innerHTML = S.tools.map(t => `<option value="${t.name}">${t.name}</option>`).join("");
+    selectTool(h.tool && S.tools.some(t => t.name === h.tool) ? h.tool : S.tools[0].name);
+    $("status").className = "status ok"; $("status").querySelector("span").textContent = `${S.tools.length} tools · GET /tools`;
+    note(`<span class="ok">✓</span> loaded ${S.tools.length} tools from GET /tools: ${S.tools.map(t => esc(t.name)).join(", ")}`);
+  } catch (e) {
+    $("status").className = "status bad"; $("status").querySelector("span").textContent = "API not reachable";
+    $("tool").innerHTML = `<option>no tools</option>`;
+    note(`could not load GET /tools (${esc(e.message)}). Open this page from the running API, e.g. http://localhost:8000/`, "err");
+  }
+}
+boot();
+</script>
+</body>
+</html>
