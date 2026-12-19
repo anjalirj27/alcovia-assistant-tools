@@ -7,13 +7,15 @@ import { jwtCaller, limiter, signToken } from "./core/auth.js";
 
 export const app = express();
 app.use(express.json());
-
 app.use(express.static("public"));
 
 app.post("/auth/token", (req, res) => {
-  res.json({ ok: true, data: { token: signToken(req.body?.caller_id, req.body?.role) } });
+  if (!req.body?.caller_id || !req.body?.role) throw invalid("caller_id and role are required.");
+  res.json({ ok: true, data: { token: signToken(req.body.caller_id, req.body.role) } });
 });
-app.use("/tools", jwtCaller, limiter);
+
+app.use("/tools", jwtCaller);
+if (process.env.RATE_LIMIT === "1") app.use("/tools", limiter);
 
 app.get("/tools", (_req, res) => {
   res.json({ ok: true, data: { tools: toolCatalog() } });
