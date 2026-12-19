@@ -4,10 +4,15 @@ import { resolveCaller } from "./core/policy.js";
 import { resetDatabase } from "./db/seed.js";
 import { toolByName, toolCatalog } from "./tools/registry.js";
 import { jwtCaller, limiter, signToken } from "./core/auth.js";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 
 export const app = express();
 app.use(express.json());
-app.use(express.static("public"));
+
+const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
+app.use(express.static(PUBLIC_DIR));
+app.get("/", (_req, res) => res.sendFile(join(PUBLIC_DIR, "index.html")));
 
 app.post("/auth/token", (req, res) => {
   if (!req.body?.caller_id || !req.body?.role) throw invalid("caller_id and role are required.");
